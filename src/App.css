@@ -25,3 +25,25 @@ header select { font-size: 15px; padding: 4px; }
 .actions button { flex: 1; min-height: 44px; border: none; border-radius: 6px; font-size: 16px; background: #3b82f6; color: #fff; cursor: pointer; }
 .actions .bump { background: #2ea043; }
 .empty { padding: 24px; color: #8b949e; }
+
+/* F118 / F182 additions */
+.seg { display: inline-flex; border: 1px solid #3a4a5c; border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: transparent; color: inherit; padding: 6px 12px; }
+.seg button.on { background: #0175a8; color: #fff; }
+.board.hidden { display: none; }
+.summary { padding: 16px; }
+.summary table { width: 100%; max-width: 900px; border-collapse: collapse; font-size: 20px; }
+.summary th, .summary td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #2c3a49; }
+.summary td.qty { font-weight: 700; font-size: 26px; width: 80px; }
+.summary .empty { opacity: .6; text-align: center; }
+.move-to { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; border-top: 1px dashed #888; font-size: 14px; }
+.panel-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); display: flex; justify-content: flex-end; z-index: 10; }
+.panel { width: min(460px, 100%); background: #fff; color: #1b2430; padding: 18px; overflow: auto; }
+.panel header { display: flex; justify-content: space-between; align-items: center; }
+.panel h3 { margin: 18px 0 8px; }
+.panel .row { display: flex; gap: 12px; flex-wrap: wrap; }
+.panel .stack { display: flex; flex-direction: column; gap: 8px; }
+.panel input { padding: 8px; }
+.panel .muted { color: #5b6675; }
+.panel .error { color: #d64545; }
+.panel button.danger { background: #d64545; color: #fff; }

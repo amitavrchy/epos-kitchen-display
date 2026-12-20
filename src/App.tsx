@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import './App.css'
 import { config } from './config'
+import { SettingsPanel } from './Settings'
+import { loadLink, loadPrefs, refreshLink, saveLink, savePrefs, type KdsLink, type KdsPrefs } from './kdsStore'
 
 type Status = 'new' | 'preparing' | 'ready' | 'bumped' | 'recalled' | 'cancelled'
 
@@ -37,8 +39,12 @@ interface BridgeEvent {
   data: { order?: KitchenOrder; orders?: KitchenOrder[]; diffs?: string[] }
 }
 
-const WARN_SEC = 300
-const LATE_SEC = 600
+interface SummaryRow {
+  name: string
+  modifiers: string[]
+  quantity: number
+  orders: number
+}
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(config.deviceServiceUrl + path, { ...init, headers: { 'Content-Type': 'application/json' } })
@@ -60,6 +66,33 @@ export default function App() {
   const [showCompleted, setShowCompleted] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const [error, setError] = useState('')
+  const [link, setLinkState] = useState<KdsLink | null>(() => loadLink())
+  const [prefs, setPrefsState] = useState<KdsPrefs>(() => loadPrefs())
+  const [settings, setSettings] = useState(false)
+  const [summary, setSummary] = useState<SummaryRow[]>([])
+  const [moving, setMoving] = useState<string | null>(null)
+  const setLink = (l: KdsLink | null) => {
+    saveLink(l)
+    setLinkState(l)
+  }
+  const setPrefs = (p: KdsPrefs) => {
+    savePrefs(p)
+    setPrefsState(p)
+  }
+  const WARN_SEC = prefs.warnMin * 60
+  const LATE_SEC = prefs.lateMin * 60
+
+  // Refresh the licence's station list (order channels) on start; keep working from the bridge if offline.
+  useEffect(() => {
+    const l = loadLink()
+    if (!l) return
+    refreshLink(l)
+      .then((fresh) => {
+        saveLink(fresh)
+        setLinkState(fresh)
+      })
+      .catch(() => undefined)
+  }, [])
 
   const load = useCallback(() => {
     const q = new URLSearchParams()
@@ -71,7 +104,11 @@ export default function App() {
         setError('')
       })
       .catch((e: Error) => setError('Device bridge not reachable: ' + e.message))
-  }, [station, showCompleted])
+    if (prefs.view === 'summary')
+      call<SummaryRow[]>('/api/kitchen/summary' + (station ? '?station=' + encodeURIComponent(station) : ''))
+        .then(setSummary)
+        .catch(() => undefined)
+  }, [station, showCompleted, prefs.view])
 
   useEffect(() => {
     load()
@@ -125,17 +162,31 @@ export default function App() {
     }
   }
 
+  const moveTo = async (id: string, to: string) => {
+    setMoving(null)
+    try {
+      await call('/api/kitchen/orders/' + id + '/move', { method: 'POST', body: JSON.stringify({ toStation: to, itemIds: station ? orders.find((o) => o.id === id)?.items.map((i) => i.id) : undefined }) })
+      load()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
   const toggleItem = async (orderId: string, item: OrderItem) => {
     await call('/api/kitchen/orders/' + orderId + '/items/' + item.id, { method: 'POST', body: JSON.stringify({ done: !item.done }) }).catch(() => undefined)
     load()
   }
 
-  const stations = useMemo(() => ['', 'kitchen', 'bar', 'grill'], [])
+  // Stations match order channel names (lower case). Any station can be opened with ?station=<name>.
+  const stations = useMemo(() => {
+    const base = ['', ...(link?.stations.length ? link.stations : ['kitchen', 'bar', 'grill'])]
+    return station && !base.includes(station) ? [...base, station] : base
+  }, [station, link])
 
   return (
     <div className="kds">
       <header>
-        <strong>Kitchen Display</strong>
+        <strong>Kitchen Display{link ? ' · ' + link.deviceName : ''}</strong>
         <label>
           Station{' '}
           <select value={station} onChange={(e) => setStation(e.target.value)}>
@@ -147,12 +198,54 @@ export default function App() {
         <label>
           <input type="checkbox" checked={showCompleted} onChange={(e) => setShowCompleted(e.target.checked)} /> Show completed (recall)
         </label>
+        <div className="seg">
+          <button className={prefs.view === 'tickets' ? 'on' : ''} onClick={() => setPrefs({ ...prefs, view: 'tickets' })}>
+            Tickets
+          </button>
+          <button className={prefs.view === 'summary' ? 'on' : ''} onClick={() => setPrefs({ ...prefs, view: 'summary' })}>
+            Summary
+          </button>
+        </div>
         <span className="spacer" />
+        <button onClick={() => setSettings(true)}>Settings</button>
         <span className={connected ? 'conn ok' : 'conn'}>{connected ? 'Live' : 'Disconnected'}</span>
         <span>{orders.length} orders</span>
       </header>
       {error && <p className="error">{error}</p>}
-      <main className="board">
+      {prefs.view === 'summary' && (
+        <section className="summary">
+          <table>
+            <thead>
+              <tr>
+                <th>Qty</th>
+                <th>Item</th>
+                <th>Tickets</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summary.map((r) => (
+                <tr key={r.name + r.modifiers.join()}>
+                  <td className="qty">{r.quantity}</td>
+                  <td>
+                    {r.name}
+                    {r.modifiers.length > 0 && <div className="mod">+ {r.modifiers.join(', ')}</div>}
+                  </td>
+                  <td>{r.orders}</td>
+                </tr>
+              ))}
+              {!summary.length && (
+                <tr>
+                  <td colSpan={3} className="empty">
+                    Nothing waiting
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+      )}
+      {settings && <SettingsPanel link={link} prefs={prefs} onLink={setLink} onPrefs={setPrefs} onClose={() => setSettings(false)} />}
+      <main className={'board' + (prefs.view === 'summary' ? ' hidden' : '')}>
         {orders.map((o) => {
           const status = station ? (o.stationStatus[station] ?? o.status) : o.status
           const secs = elapsed(o, now)
@@ -167,6 +260,7 @@ export default function App() {
               <div className="meta">
                 {o.table && <span>Table {o.table}</span>}
                 {o.serviceType && <span>{o.serviceType}</span>}
+                {o.staff && <span>{o.staff}</span>}
                 <span className="badge">{status}</span>
                 {changed && status !== 'bumped' && <span className="badge changed">changed</span>}
               </div>
@@ -188,9 +282,22 @@ export default function App() {
                     {status !== 'preparing' && <button onClick={() => void act(o.id, 'preparing')}>Start</button>}
                     <button onClick={() => void act(o.id, 'ready')}>Ready</button>
                     <button className="bump" onClick={() => void act(o.id, 'bumped')}>Bump</button>
+                    <button onClick={() => setMoving(moving === o.id ? null : o.id)}>Move</button>
                   </>
                 )}
               </div>
+              {moving === o.id && (
+                <div className="move-to">
+                  Move {station ? 'these items' : 'ticket'} to:
+                  {stations
+                    .filter((s) => s && s !== station)
+                    .map((s) => (
+                      <button key={s} onClick={() => void moveTo(o.id, s)}>
+                        {s}
+                      </button>
+                    ))}
+                </div>
+              )}
             </article>
           )
         })}
